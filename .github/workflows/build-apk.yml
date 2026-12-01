@@ -1,99 +1,25 @@
 
-name: Build Vedant APK
+name: Inspect Vedant ZIP
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-
-permissions:
-  contents: read
 
 jobs:
-  build:
+  inspect:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Extract project ZIP
-        shell: bash
+      - name: Extract ZIP
         run: |
-          ZIP="./vedant-all-projects.zip2.zip"
+          mkdir extracted
+          unzip -q vedant-all-projects.zip2.zip -d extracted
 
-          if [ ! -f "$ZIP" ]; then
-            echo "Project ZIP not found: $ZIP"
-            exit 1
-          fi
-
-          mkdir -p extracted
-          unzip -q "$ZIP" -d extracted
-
-      - name: Find correct Flutter project
-        shell: bash
+      - name: Show project files
         run: |
-          PROJECT=""
-
-          while IFS= read -r -d '' FILE; do
-            DIR="$(dirname "$FILE")"
-
-            if [ -f "$DIR/android/app/build.gradle" ] || \
-               [ -f "$DIR/android/app/build.gradle.kts" ]; then
-              PROJECT="$DIR"
-              break
-            fi
-          done < <(find extracted -name pubspec.yaml -print0)
-
-          if [ -z "$PROJECT" ]; then
-            echo "ERROR: Flutter project with Android Gradle file not found."
-            echo "Found pubspec files:"
-            find extracted -name pubspec.yaml
-            echo "Android files:"
-            find extracted -path "*/android/app/*" | head -50
-            exit 1
-          fi
-
-          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
-          echo "Flutter project found: $PROJECT"
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-
-      - name: Install dependencies
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: flutter pub get
-
-      - name: Analyze Flutter
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: flutter analyze
-        continue-on-error: true
-
-      - name: Run tests
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: flutter test
-        continue-on-error: true
-
-      - name: Build Release APK
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          flutter build apk --release \
-            --dart-define=SUPABASE_URL="${{ secrets.SUPABASE_URL }}" \
-            --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Vedant-Earthmovers-APK
-          path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
-
+          echo "=== ZIP FILES ==="
+          find extracted -maxdepth 5 -type f | sort | head -300
+          echo "=== FOLDERS ==="
+          find extracted -maxdepth 4 -type d | sort
+          
