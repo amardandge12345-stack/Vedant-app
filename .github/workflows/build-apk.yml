@@ -1,25 +1,153 @@
 
-name: Inspect Vedant ZIP
+name: Build Vedant APK
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  inspect:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract ZIP
-        run: |
-          mkdir extracted
-          unzip -q vedant-all-projects.zip2.zip -d extracted
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-      - name: Show project files
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Extract project ZIP
         run: |
-          echo "=== ZIP FILES ==="
-          find extracted -maxdepth 5 -type f | sort | head -300
-          echo "=== FOLDERS ==="
-          find extracted -maxdepth 4 -type d | sort
+          ZIP="vedant-all-projects.zip2.zip"
+          if [ ! -f "$ZIP" ]; then
+            echo "ERROR: ZIP file not found"
+            ls -la
+            exit 1
+          fi
+          mkdir -p src
+          unzip -q "$ZIP" -d src
+          echo "=== Extracted files ==="
+          find src -maxdepth 4 -type f | head -200
+
+      - name: Find Flutter project
+        id: project
+        run: |
+          PUB=$(find src -name pubspec.yaml -type f | head -1)
+          if [ -z "$PUB" ]; then
+            echo "ERROR: pubspec.yaml not found"
+            exit 1
+          fi
+
+          DIR=$(dirname "$PUB")
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Flutter project found: $DIR"
+          echo "=== Project contents ==="
+          ls -la "$DIR"
+
+      - name: Check Flutter source
+        run: |
+          cd "$PROJECT_DIR"
+          if [ ! -d lib ]; then
+            echo "ERROR: lib folder is missing."
+            echo "This ZIP does not contain the Flutter app source."
+            find . -maxdepth 3 -type f | sort | head -200
+            exit 1
+          fi
+          if [ ! -f pubspec.yaml ]; then
+            echo "ERROR: pubspec.yaml missing"
+            exit 1
+          fi
+
+      - name: Create Android platform if missing
+        run: |
+          cd "$PROJECT_DIR"
+          if [ ! -d android ]; then
+            flutter create --platforms=android --project-name vedant_earthmovers --org com.vedant .
+          elif [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
+            echo "ERROR: Android folder exists but Gradle app file is missing."
+            find android -maxdepth 5 -type f | sort
+            exit 1
+          fi
+
+      - name: Configure Android app
+        run: |
+          cd "$PROJECT_DIR"
+          M=android/app/src/main/AndroidManifest.xml
+          if [ -f "$M" ]; then
+            if ! grep -q 'android.permission.INTERNET' "$M"; then
+              sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\
+          <application#' "$M"
+            fi
+            sed -i 's#android:label="[^"]*"#android:label="VEDANT EARTHMOVERS"#' "$M"
+          fi
+
+      - name: Install dependencies
+        run: |
+          cd "$PROJECT_DIR"
+          flutter pub get
+
+      - name: Format Dart files
+        run: |
+          cd "$PROJECT_DIR"
+          dart format lib
+
+      - name: Analyze Dart code
+        continue-on-error: true
+        run: |
+          cd "$PROJECT_DIR"
+          flutter analyze
+
+      - name: Run tests if available
+        continue-on-error: true
+        run: |
+          cd "$PROJECT_DIR"
+          if [ -d test ]; then
+            flutter test
+          else
+            echo "No test folder found; skipping."
+          fi
+
+      - name: Build release APK
+        run: |
+          cd "$PROJECT_DIR"
+          flutter build apk --release \
+            --dart-define=SUPABASE_URL="${{ secrets.SUPABASE_URL }}" \
+            --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}"
+
+      - name: Prepare APK
+        run: |
+          cd "$PROJECT_DIR"
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -s "$APK" ]; then
+            echo "ERROR: APK was not generated."
+            exit 1
+          fi
+          cp "$APK" "$GITHUB_WORKSPACE/Vedant-Earthmovers.apk"
+          ls -lh "$GITHUB_WORKSPACE/Vedant-Earthmovers.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vedant-Earthmovers-APK
+          path: Vedant-Earthmovers.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Vedant APK ${{ github.run_number }}
+          files: Vedant-Earthmovers.apk
           
