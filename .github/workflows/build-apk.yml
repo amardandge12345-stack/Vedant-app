@@ -1,5 +1,6 @@
 
 name: Build Vedant APK
+
 on:
   workflow_dispatch:
   push:
@@ -23,22 +24,45 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Find and extract project ZIP
+      - name: Extract project ZIP
         shell: bash
         run: |
-          ZIP=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
-          if [ -z "$ZIP" ]; then
-            echo "Project ZIP not found"
+          ZIP="./vedant-all-projects.zip2.zip"
+
+          if [ ! -f "$ZIP" ]; then
+            echo "Project ZIP not found: $ZIP"
             exit 1
           fi
-          mkdir extracted
+
+          mkdir -p extracted
           unzip -q "$ZIP" -d extracted
-          PUBSPEC=$(find extracted -name pubspec.yaml -print -quit)
-          if [ -z "$PUBSPEC" ]; then
-            echo "pubspec.yaml not found"
+
+      - name: Find correct Flutter project
+        shell: bash
+        run: |
+          PROJECT=""
+
+          while IFS= read -r -d '' FILE; do
+            DIR="$(dirname "$FILE")"
+
+            if [ -f "$DIR/android/app/build.gradle" ] || \
+               [ -f "$DIR/android/app/build.gradle.kts" ]; then
+              PROJECT="$DIR"
+              break
+            fi
+          done < <(find extracted -name pubspec.yaml -print0)
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: Flutter project with Android Gradle file not found."
+            echo "Found pubspec files:"
+            find extracted -name pubspec.yaml
+            echo "Android files:"
+            find extracted -path "*/android/app/*" | head -50
             exit 1
           fi
-          echo "PROJECT_DIR=$(dirname "$PUBSPEC")" >> "$GITHUB_ENV"
+
+          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
+          echo "Flutter project found: $PROJECT"
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -46,29 +70,25 @@ jobs:
           channel: stable
 
       - name: Install dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
         run: flutter pub get
-        working-directory: ${{ env.PROJECT_DIR }}
-
-      - name: Format Dart
-        run: dart format lib test
-        working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Analyze Flutter
+        working-directory: ${{ env.PROJECT_DIR }}
         run: flutter analyze
         continue-on-error: true
-        working-directory: ${{ env.PROJECT_DIR }}
 
-      - name: Run Flutter tests
+      - name: Run tests
+        working-directory: ${{ env.PROJECT_DIR }}
         run: flutter test
         continue-on-error: true
-        working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Build Release APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           flutter build apk --release \
             --dart-define=SUPABASE_URL="${{ secrets.SUPABASE_URL }}" \
             --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}"
-        working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -76,4 +96,4 @@ jobs:
           name: Vedant-Earthmovers-APK
           path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
-          
+
